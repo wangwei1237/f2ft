@@ -32,6 +32,8 @@ data class AppSettings(
 
         /** Live API models that can be picked in the settings page; any other model ID may be typed in. */
         val PRESET_MODELS = listOf(
+            "gemini-4-live",
+            "gemini-4-live-translate",
             "gemini-3.8-live",
             "gemini-3.1-flash-live-preview",
             "gemini-3.5-live-translate-preview",

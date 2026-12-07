@@ -61,6 +61,7 @@ android/app/src/main/java/com/fy/facetranslate/
 - 音频输入：16-bit PCM、16 kHz、单声道、`audio/pcm;rate=16000`，约 100 ms 一块。音频输出：24 kHz PCM。
 - 默认翻译播报模型 `gemini-3.8-live`：只在一句话结束后返回 `inputTranscription`，没有实时识别结果。
 - `gemini-3.5-transcribe-live`：只输出文字（`responseModalities: ["TEXT"]`），通过 `inputAudioTranscription.languageCodes` 指定识别语言；说话过程中持续返回 `interimInputTranscription`（每次是整句的当前假设），句末返回 `inputTranscription`。
+- `gemini-4-live` / `gemini-4-live-translate`：与 3.x 对应模型行为一致（前者普通全双工模型、走 `realtimeInput.text` 文字输入；后者命中 `live-translate` 规则，按下面的同传配置格式处理）。
 - `gemini-3.5-live-translate-preview` 的配置格式与其他模型不同，且官方文档与实际不符：
   - `translationConfig` 必须放在 `generationConfig` 内（放在顶层会被拒绝，返回 1007）。
   - `inputAudioTranscription` / `outputAudioTranscription` 必须放在 `setup` 顶层（放在 `generationConfig` 内会被拒绝）。

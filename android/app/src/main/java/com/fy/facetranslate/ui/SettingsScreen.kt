@@ -122,7 +122,9 @@ fun SettingsScreen(
             label = { Text("翻译播报模型 ID（可自定义）") },
         )
         Text(
-            "默认 gemini-3.8-live：全双工语音到语音、低延迟，支持语音和文字输入。" +
+            "gemini-4-live 为最新全双工语音到语音模型，支持语音和文字输入；" +
+                "gemini-4-live-translate 为专用同传模型，只接受语音输入，打字和重试可能不可用。" +
+                "默认 gemini-3.8-live：全双工语音到语音、低延迟，支持语音和文字输入。" +
                 "gemini-3.5-live-translate-preview 为专用同传模型，只接受语音输入，打字和重试可能不可用。",
             color = Palette.Muted, fontSize = 12.sp,
         )
