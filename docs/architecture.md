@@ -16,20 +16,28 @@ f2ft 是面对面语音翻译 Android App：中文使用者和英语使用者共
 
 ```
 android/app/src/main/java/com/fy/facetranslate/
-├── MainActivity.kt                 页面切换、麦克风权限、前后台处理
+├── MainActivity.kt                 三栏导航协调、权限与 MediaProjection 授权、前后台分流
 ├── audio/
 │   ├── MicRecorder.kt              16 kHz 单声道 PCM 采集，约 100 ms 一块，开启降噪和回声消除
 │   └── PcmPlayer.kt                24 kHz PCM 流式播放
+├── call/
+│   ├── CallForegroundService.kt    后台通话前台服务（动态 microphone|camera|mediaProjection 类型与常驻通知）
+│   ├── CallManager.kt              Application 级 AI 通话状态机、音频/视觉互斥协调与 Proactive Video 重连
+│   ├── CallScenario.kt             预置应用场景（自由对话、模拟面试、英语陪练、一辩高下）与系统提示词
+│   ├── CameraFrameCapturer.kt      原生 Camera2 前后摄切换、预览绑定与脱离 UI 的后台 1 fps ImageReader 采集
+│   └── ScreenFrameCapturer.kt      原生 MediaProjection + VirtualDisplay + ImageReader 1 fps 屏幕采集
 ├── data/
 │   ├── Language.kt                 中英两侧的语言代码和各自语言的界面文案
-│   ├── SettingsStore.kt            设置读写，API Key 用 Android Keystore 加密
+│   ├── SettingsStore.kt            设置读写，API Key 用 Android Keystore 加密（翻译与通话共用）
 │   └── UpdateChecker.kt            查询 GitHub 最新正式版、比较版本号、选择匹配架构的 APK
 ├── live/
-│   └── GeminiLiveClient.kt         Live API 协议：setup 消息、音频/文字输入、服务端消息解析
+│   ├── CallLiveClient.kt           AI 通话专用的 gemini-4-live 全双工多模态协议（Proactive Video / 打断）
+│   ├── CallTranscribeClient.kt     AI 通话开启实时字幕时按需建立的自动多语流式转写连接（gemini-3.5-transcribe-live）
+│   └── GeminiLiveClient.kt         面对面翻译 Live API 协议：setup 消息、音频/文字输入、服务端消息解析
 ├── session/
-│   ├── ConversationViewModel.kt    轮流对话状态机、连接管理、测试连接、音色试听
-│   └── Models.kt                   UiState、Phase、Record
-└── ui/                             Compose 界面：开始页、会话页、设置页、主题
+│   ├── ConversationViewModel.kt    面对面翻译轮流对话状态机、连接管理、测试连接、音色试听
+│   └── Models.kt                   面对面翻译 UiState、Phase、Record
+└── ui/                             Compose 界面：MainScaffold、HomeScreen、SessionScreen、CallScreen、SettingsScreen、Theme
 ```
 
 ## 3. 运行机制
@@ -48,6 +56,15 @@ android/app/src/main/java/com/fy/facetranslate/
 - 被取消的轮次返回的迟到结果，绝不能更新更新的轮次。ViewModel 会核对回调来自当前轮次的连接；轮次在中途被打断时，关闭并重建该方向的连接（翻译和字幕都一样）。修改轮次逻辑时必须保持这一点。
 - 播报和重播期间不收音；正常播报结束才交给对方，重播不改变轮次。
 
+### AI 实时通话与后台保活
+
+- **独立于 Activity 生命周期**：`CallManager` 持有通话状态、WebSocket、麦克风、播放器及视频/屏幕采集器，应用切后台时不受 `MainActivity.onStop()` 暂停影响（面对面翻译仍按原规则在 `onStop()` 时暂停）。
+- **动态前台服务类型**：`CallForegroundService` 声明 `microphone|camera|mediaProjection`，运行时按当前已授权与激活的能力通过 `ServiceCompat.startForeground` 传入精确位掩码；开启屏幕录制时必须先携带 `FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` 启动前台服务，再调用 `MediaProjectionManager.getMediaProjection`。
+- **视觉输入互斥与 Proactive Video**：摄像头与屏幕录制互斥；摄像头端前后镜头均解耦高清预览（`SurfaceTexture` ≤ 1920 px + 连续对焦）与轻量模型上传（`ImageReader` ≤ 960 px 采样，缩放至长边 ≤ 768 px、JPEG 70% @ 1 fps），后置支持原生 `FLASH_MODE_TORCH` 补光灯；屏幕录制以长边 ≤ 768 px、JPEG 70% @ 1 fps 发送。所有视频/屏幕帧均受 `256 KB` WebSocket 队列背压限流保护，弱网时优先保语音。纯语音与视觉模式之间切换时会重建 `gemini-4-live` 会话以切换 `proactivity` 配置；摄像头与屏幕录制互切无需重建会话。
+- **自动重连与重连期语音零丢失**：`CallLiveClient` 启用 `sessionResumption`（缓存服务端 `sessionResumptionUpdate.newHandle`、解析 `goAway` 提前无感换链；handle 失效或字段被拒时自动降级为新会话）；`CallManager` 对非致命断连与 12 秒握手超时执行指数退避自动重连（最多 6 次）并监听 `ConnectivityManager.NetworkCallback` 在网络恢复瞬间立即重连。重连期间由 `CallManager` 跨连接持有内存级 `pendingAudioBuffer`（上限 30 秒）与 `recentAudioRing`（1.5 秒回溯），新连接 `setupComplete` 后按严格顺序补发，确保不丢话；挂断即清空。
+- **按需实时流式字幕与回声屏蔽**：通话中开启 `字` 字幕时，按需并行建立 `CallTranscribeClient`（`gemini-3.5-transcribe-live`，省略 `languageCodes` 自动多语识别）实现用户边说边实时出字；AI 播报期间暂停向转写流发送音频防止扬声器回声串字；手动点击打断通过 `suppressCurrentAiTurn` 立即停播并丢弃本轮剩余音频分片；关闭 `字` 或挂断时立即断开转写连接。
+- **摄像头前后台衔接**：`CameraFrameCapturer` 直接管理 `SurfaceTexture` 缓冲尺寸与独立 `YUV_420_888` `ImageReader`；切后台时解绑 `SurfaceTexture` 避免管线阻塞，切回前台时自动重新绑定预览并在系统回收后自动重开相机。
+
 ### 版本信息与更新检测
 
 - 设置页"关于"一节（`ui/AboutSection.kt`）显示 `PackageManager` 中的 `versionName`、`versionCode` 和 `Build.SUPPORTED_ABIS` 的首选架构。
@@ -61,7 +78,7 @@ android/app/src/main/java/com/fy/facetranslate/
 - 音频输入：16-bit PCM、16 kHz、单声道、`audio/pcm;rate=16000`，约 100 ms 一块。音频输出：24 kHz PCM。
 - 默认翻译播报模型 `gemini-3.8-live`：只在一句话结束后返回 `inputTranscription`，没有实时识别结果。
 - `gemini-3.5-transcribe-live`：只输出文字（`responseModalities: ["TEXT"]`），通过 `inputAudioTranscription.languageCodes` 指定识别语言；说话过程中持续返回 `interimInputTranscription`（每次是整句的当前假设），句末返回 `inputTranscription`。
-- `gemini-4-live` / `gemini-4-live-translate`：与 3.x 对应模型行为一致（前者普通全双工模型、走 `realtimeInput.text` 文字输入；后者命中 `live-translate` 规则，按下面的同传配置格式处理）。
+- `gemini-4-live` / `gemini-4-live-translate`：与 3.x 对应模型行为一致（前者普通全双工模型、走 `realtimeInput.text` 文字输入；后者命中 `live-translate` 规则，按下面的同传配置格式处理）。AI 实时通话固定使用 `gemini-4-live`，开启全双工打断（`activityHandling: "START_OF_ACTIVITY_INTERRUPTS"`）与上下文滑窗压缩；开启摄像头或屏幕录制时在 `setup` 中启用 `proactivity: { "proactiveAudio": true, "proactiveVideo": true }` 及 `realtimeInputConfig.turnCoverage: "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO"`，并通过 `realtimeInput.video` 发送 `image/jpeg` 帧。
 - `gemini-3.5-live-translate-preview` 的配置格式与其他模型不同，且官方文档与实际不符：
   - `translationConfig` 必须放在 `generationConfig` 内（放在顶层会被拒绝，返回 1007）。
   - `inputAudioTranscription` / `outputAudioTranscription` 必须放在 `setup` 顶层（放在 `generationConfig` 内会被拒绝）。

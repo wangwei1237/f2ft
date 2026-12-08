@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,25 +60,44 @@ fun SessionScreen(ui: UiState, actions: SessionActions) {
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
 
     Column(
-        Modifier.fillMaxSize().background(Palette.Background).safeDrawingPadding().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxSize().background(Palette.Background).safeDrawingPadding().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("双向对话", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+            Text("双向对话", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Palette.Ink, modifier = Modifier.weight(1f))
             SecondaryButton("结束", { actions.onPauseForDialog(); confirmEnd = true })
         }
-        ui.errorDetail?.let { Text("连接错误：$it", color = Palette.Error, fontSize = 12.sp, maxLines = 2) }
+        ui.errorDetail?.let {
+            Surface(shape = RoundedCornerShape(12.dp), color = Palette.ErrorSoft, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "连接错误：$it",
+                    color = Palette.Error,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
         if (!ui.micAllowed) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("未获得麦克风权限，可用打字交流。", fontSize = 13.sp, modifier = Modifier.weight(1f))
-                TextButton(onClick = actions.onRequestMic) { Text("重新授权") }
+            Surface(shape = RoundedCornerShape(12.dp), color = Palette.WarnSoft, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("未获得麦克风权限，可用打字交流。", fontSize = 13.sp, color = Palette.Warn, modifier = Modifier.weight(1f))
+                    TextButton(onClick = actions.onRequestMic) { Text("重新授权", color = Palette.Warn) }
+                }
             }
         }
 
-        SidePanel(guest, isGuest = true, ui = ui, actions = actions.side,
-            modifier = Modifier.weight(1f).fillMaxWidth().flipped(ui.faceToFace))
-        SidePanel(owner, isGuest = false, ui = ui, actions = actions.side,
-            modifier = Modifier.weight(1f).fillMaxWidth())
+        SidePanel(
+            guest, isGuest = true, ui = ui, actions = actions.side,
+            modifier = Modifier.weight(1f).fillMaxWidth().flipped(ui.faceToFace),
+        )
+        SidePanel(
+            owner, isGuest = false, ui = ui, actions = actions.side,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SecondaryButton(if (ui.faceToFace) "并排阅读" else "面对面 ⇅", actions.onToggleFace)
@@ -110,12 +131,17 @@ private fun TypingDialog(side: Language, actions: SessionActions) {
     var text by remember(side) { mutableStateOf("") }
     Dialog(onDismissRequest = actions.onCancelTyping) {
         Column(
-            Modifier.fillMaxWidth().background(Palette.Background, androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+            Modifier.fillMaxWidth().background(Palette.Card, RoundedCornerShape(22.dp))
                 .imePadding().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(side.typeButton + " · " + side.label, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-            OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp))
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp),
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton(side.send, { actions.onSendTyped(side, text) }, enabled = text.isNotBlank())
                 SecondaryButton(side.cancel, actions.onCancelTyping)
@@ -139,12 +165,16 @@ private fun ZoomDialog(ui: UiState, recordId: Long, actions: SessionActions) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Text(shown.translation.ifEmpty { "…" }, fontSize = 40.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold)
                 Text(shown.original, fontSize = 20.sp, color = Palette.Muted, modifier = Modifier.padding(top = 12.dp))
-                HorizontalDivider(Modifier.padding(vertical = 16.dp))
+                HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Palette.Line)
                 ui.records.asReversed().forEach { r -> RecordLine(r) { selected = r.id } }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton("返回 / Back", actions.onCloseZoom)
-                SecondaryButton("重播 / ${listener.replayButton}", { actions.onCloseZoom(); actions.onReplay(shown.id) }, enabled = shown.audio != null)
+                SecondaryButton(
+                    "重播 / ${listener.replayButton}",
+                    { actions.onCloseZoom(); actions.onReplay(shown.id) },
+                    enabled = shown.audio != null,
+                )
             }
         }
     }

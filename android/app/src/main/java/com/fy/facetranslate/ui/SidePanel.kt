@@ -99,9 +99,9 @@ fun SidePanel(lang: Language, isGuest: Boolean, ui: UiState, actions: SideAction
 
     Column(
         modifier
-            .background(if (isGuest) Palette.GuestPanel else Palette.OwnPanel, RoundedCornerShape(18.dp))
-            .border(if (current) 2.dp else 0.dp, if (current) Palette.TurnBorder else Palette.Line, RoundedCornerShape(18.dp))
-            .padding(14.dp),
+            .background(if (isGuest) Palette.GuestPanel else Palette.OwnPanel, RoundedCornerShape(22.dp))
+            .border(if (current) 2.dp else 1.dp, if (current) Palette.TurnBorder else Palette.Line, RoundedCornerShape(22.dp))
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         StatusLine(status, cue, current)

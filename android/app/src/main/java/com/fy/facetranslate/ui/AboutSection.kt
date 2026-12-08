@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,13 +36,13 @@ fun AboutSection(
     var result by remember { mutableStateOf<UpdateResult?>(null) }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Text("关于", fontWeight = FontWeight.SemiBold)
-        Text("当前版本：${info.versionName}（${info.versionCode}）")
-        Text("手机架构：${info.abi}")
+        Text("关于", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.Ink)
+        Text("当前版本：${info.versionName}（${info.versionCode}）", color = Palette.Ink, fontSize = 14.sp)
+        Text("手机架构：${info.abi}", color = Palette.Muted, fontSize = 14.sp)
         Text(
             UpdateChecker.PROJECT_URL,
             color = Palette.Primary,
+            fontSize = 13.sp,
             textDecoration = TextDecoration.Underline,
             modifier = Modifier.heightIn(min = 48.dp).padding(vertical = 12.dp)
                 .clickable { onOpenUrl(UpdateChecker.PROJECT_URL) },
@@ -77,8 +76,11 @@ fun AboutSection(
                     r.latest.apkUrl?.let { url -> PrimaryButton("下载更新", { onOpenUrl(url) }) }
                     SecondaryButton("查看发布页", { onOpenUrl(r.latest.pageUrl) })
                 }
-                Text("下载完成后，点击下载的 APK 安装；系统提示时允许安装未知来源应用。",
-                    color = Palette.Muted, fontSize = 12.sp)
+                Text(
+                    "下载完成后，点击下载的 APK 安装；系统提示时允许安装未知来源应用。",
+                    color = Palette.Muted,
+                    fontSize = 12.sp,
+                )
             }
         }
     }
