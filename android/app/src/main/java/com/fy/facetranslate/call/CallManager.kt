@@ -45,6 +45,7 @@ data class CallCaption(
 )
 
 data class CallUiState(
+    val callModel: String = AppSettings.DEFAULT_CALL_MODEL,
     val active: Boolean = false,
     val connectionState: CallConnectionState = CallConnectionState.IDLE,
     val reconnectAttempt: Int = 0,
@@ -172,6 +173,7 @@ object CallManager : CallLiveClient.Listener {
         apiKey: String,
         defaultVoice: String,
         transcribeModelId: String,
+        callModel: String,
         micAllowed: Boolean,
     ) {
         this.apiKey = apiKey.trim()
@@ -191,6 +193,7 @@ object CallManager : CallLiveClient.Listener {
         val startMicOn = micAllowed
         ui = CallUiState(
             active = true,
+            callModel = callModel,
             connectionState = CallConnectionState.CONNECTING,
             maxReconnectAttempts = RECONNECT_DELAYS_MS.size,
             scenario = ui.scenario,
@@ -604,8 +607,13 @@ object CallManager : CallLiveClient.Listener {
         keepResumptionHandle: Boolean,
         isAutoReconnect: Boolean,
     ) {
+        if (switchingMode && ui.callModel == AppSettings.DUPLEX_MODEL) {
+            // Interactions accepts JPEGs on the existing audio socket; no setup change is needed.
+            ui = ui.copy(proactiveVideoActive = proactiveVideo)
+            return
+        }
         cancelTimers()
-        client?.close()
+        client?.close(detach = keepResumptionHandle)
         client = null
         stopPlayback()
         if (!isAutoReconnect) {
@@ -619,6 +627,7 @@ object CallManager : CallLiveClient.Listener {
 
         val liveConfig = CallLiveConfig(
             apiKey = apiKey,
+            model = ui.callModel,
             voice = ui.voice,
             systemPrompt = ui.effectivePrompt,
             proactiveVideo = proactiveVideo,
@@ -863,6 +872,20 @@ object CallManager : CallLiveClient.Listener {
 
     override fun onAudio(client: CallLiveClient, pcm: ByteArray) {
         val level = computeRmsLevel(pcm)
+        // Duplex continuously emits PCM, including silence. Do not queue silence as a
+        // speaking turn: doing so suppresses the independent microphone transcriber.
+        val duplex = client.config.model == AppSettings.DUPLEX_MODEL
+        if (duplex && level < 0.003f) {
+            main.post {
+                if (this.client !== client || !ui.active) return@post
+                suppressCurrentAiTurn = false
+                if (ui.aiSpeaking) {
+                    ui = ui.copy(aiSpeaking = false, aiAudioLevel = 0f)
+                    triggerPendingGoAwayIfNeeded()
+                }
+            }
+            return
+        }
         main.post {
             if (this.client !== client || !ui.active || suppressCurrentAiTurn) return@post
             if (!ui.aiSpeaking) {
@@ -870,7 +893,7 @@ object CallManager : CallLiveClient.Listener {
                 transcribeClient?.sendAudioStreamEnd()
             }
             if (playerGen == 0) {
-                playerGen = player.begin()
+                playerGen = player.begin(lowLatency = duplex)
             }
             player.write(playerGen, pcm)
             ui = ui.copy(aiSpeaking = true, aiAudioLevel = level)
@@ -919,8 +942,10 @@ object CallManager : CallLiveClient.Listener {
             this.client = null
             stopPlayback()
 
-            // 1. Fatal auth/key error: do not spin auto-reconnect.
-            if (isFatalError(error, httpCode)) {
+            // Retrying the same credentials or an explicitly incompatible API cannot succeed.
+            val incompatibleApi = closeCode == 1007 &&
+                error?.contains("only supports Interactions API", ignoreCase = true) == true
+            if (incompatibleApi || (client.config.model == AppSettings.DUPLEX_MODEL && httpCode == 400 && client.config.resumptionHandle == null) || isFatalError(error, httpCode)) {
                 lastErrorFatal = true
                 ui = ui.copy(
                     connectionState = CallConnectionState.ERROR,

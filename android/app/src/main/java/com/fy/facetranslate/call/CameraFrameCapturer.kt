@@ -143,6 +143,11 @@ class CameraFrameCapturer(
         }
     }
 
+    // Camera handler only. Opening is asynchronous; preview attachment and resume
+    // may both arrive before onOpened. Only the latest request owns the device.
+    private var openGeneration = 0
+    private var opening = false
+
     private fun reopenLocked() {
         closeCameraInternal()
         if (started) openCameraInternal()
@@ -150,7 +155,7 @@ class CameraFrameCapturer(
 
     @SuppressLint("MissingPermission")
     private fun openCameraInternal() {
-        if (!started) return
+        if (!started || opening || cameraDevice != null) return
         val cameraId = selectCameraId(facingFront)
         if (cameraId == null) {
             onCameraLost("未找到可用摄像头")
@@ -203,19 +208,24 @@ class CameraFrameCapturer(
             }, handler)
         }
 
+        val generation = ++openGeneration
+        opening = true
         try {
             manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
-                    if (!started) {
+                    if (!started || generation != openGeneration) {
                         camera.close()
                         return
                     }
+                    opening = false
                     cameraDevice = camera
                     createSessionInternal(camera)
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
                     camera.close()
+                    if (generation != openGeneration) return
+                    opening = false
                     if (cameraDevice === camera) cameraDevice = null
                     captureSession = null
                     if (started) onCameraLost("摄像头已被系统暂停，切回前台后将自动恢复")
@@ -223,14 +233,18 @@ class CameraFrameCapturer(
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
+                    if (generation != openGeneration) return
+                    opening = false
                     if (cameraDevice === camera) cameraDevice = null
                     captureSession = null
                     if (started) onCameraLost("摄像头异常（错误码 $error）")
                 }
             }, handler)
         } catch (e: SecurityException) {
+            opening = false
             onCameraLost("缺少摄像头权限")
         } catch (e: Exception) {
+            opening = false
             onCameraLost("打开摄像头失败：${e.message ?: e.javaClass.simpleName}")
         }
     }
@@ -339,6 +353,8 @@ class CameraFrameCapturer(
     }
 
     private fun closeCameraInternal() {
+        ++openGeneration
+        opening = false
         runCatching { captureSession?.stopRepeating() }
         runCatching { captureSession?.close() }
         captureSession = null

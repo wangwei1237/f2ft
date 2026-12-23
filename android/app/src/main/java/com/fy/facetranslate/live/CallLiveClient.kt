@@ -1,6 +1,10 @@
 package com.fy.facetranslate.live
 
 import android.util.Base64
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.fy.facetranslate.data.AppSettings
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -12,6 +16,7 @@ import org.json.JSONObject
 
 data class CallLiveConfig(
     val apiKey: String,
+    val model: String,
     val voice: String,
     val systemPrompt: String,
     val proactiveVideo: Boolean,
@@ -20,7 +25,7 @@ data class CallLiveConfig(
 )
 
 /**
- * Full-duplex multimodal Gemini 4 Live session for the AI Call feature.
+ * Full-duplex multimodal Gemini Live session for the AI Call feature.
  *
  * Supports session resumption (`sessionResumption` / `sessionResumptionUpdate`), server `goAway`
  * notices, backpressure-protected video frame streaming, and structured close reporting.
@@ -50,14 +55,27 @@ class CallLiveClient(
 
     @Volatile private var socket: WebSocket? = null
     private val lock = Any()
+    private val duplex = config.model == AppSettings.DUPLEX_MODEL
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var lastAudioAt = 0L
+    private val silence = ByteArray(3200) // 100 ms, 16 kHz PCM16 mono
+    private val keepAlive = object : Runnable {
+        override fun run() {
+            if (state != State.READY) return
+            if (SystemClock.elapsedRealtime() - lastAudioAt >= 100) sendAudio(silence)
+            main.postDelayed(this, 100)
+        }
+    }
+    private val transcriptSources = mutableMapOf<String, String>()
 
     fun connect() {
         val request = Request.Builder()
-            .url("$ENDPOINT?key=${config.apiKey}")
+            .url(if (duplex) "wss://generativelanguage.googleapis.com/v1beta/interactions/live" else ENDPOINT)
+            .header("x-goog-api-key", config.apiKey)
             .build()
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(setupMessage().toString())
+                webSocket.send((if (duplex) interactionSetup() else setupMessage()).toString())
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
@@ -82,11 +100,14 @@ class CallLiveClient(
         })
     }
 
-    fun close() {
+    fun close(detach: Boolean = false) {
         synchronized(lock) {
             state = State.CLOSED
             val ws = socket
             socket = null
+            main.removeCallbacks(keepAlive)
+            if (duplex) ws?.send(JSONObject().put("event_type",
+                if (detach) "interaction.disconnect" else "interaction.cancel").toString())
             ws?.close(1000, null)
         }
     }
@@ -98,6 +119,10 @@ class CallLiveClient(
             socket ?: return false
         }
         val data = Base64.encodeToString(pcm, Base64.NO_WRAP)
+        if (duplex) {
+            lastAudioAt = SystemClock.elapsedRealtime()
+            return ws.send(JSONObject().put("event_type", "input.audio.append").put("data", data).toString())
+        }
         val msg = JSONObject().put(
             "realtimeInput",
             JSONObject().put("audio", JSONObject().put("data", data).put("mimeType", "audio/pcm;rate=16000")),
@@ -106,6 +131,7 @@ class CallLiveClient(
     }
 
     fun sendAudioStreamEnd() {
+        if (duplex) return // Keep streaming synthetic silence when the microphone is off.
         val ws = synchronized(lock) {
             if (state != State.READY) return
             socket ?: return
@@ -124,6 +150,8 @@ class CallLiveClient(
         }
         if (ws.queueSize() >= MAX_VIDEO_QUEUE_BYTES) return false
         val data = Base64.encodeToString(jpeg, Base64.NO_WRAP)
+        if (duplex) return ws.send(JSONObject().put("event_type", "input.video.append")
+            .put("mime_type", "image/jpeg").put("data", data).toString())
         val msg = JSONObject().put(
             "realtimeInput",
             JSONObject().put("video", JSONObject().put("data", data).put("mimeType", "image/jpeg")),
@@ -135,6 +163,7 @@ class CallLiveClient(
         synchronized(lock) {
             if (state == State.CLOSED) return
             state = State.CLOSED
+            main.removeCallbacks(keepAlive)
             socket = null
         }
         listener.onClosed(this, error, closeCode, httpCode)
@@ -143,6 +172,10 @@ class CallLiveClient(
     private fun handle(raw: String) {
         if (state == State.CLOSED) return
         val msg = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        if (duplex) {
+            handleInteraction(msg)
+            return
+        }
         if (msg.has("setupComplete")) {
             synchronized(lock) {
                 if (state == State.CLOSED) return
@@ -178,6 +211,61 @@ class CallLiveClient(
         if (content.optBoolean("turnComplete")) listener.onTurnComplete(this)
     }
 
+    private fun interactionSetup(): JSONObject {
+        config.resumptionHandle?.let {
+            return JSONObject().put("event_type", "interaction.connect").put("id", it)
+        }
+        return JSONObject().put("event_type", "interaction.create")
+            .put("model", config.model).put("store", false)
+            .put("system_instruction", config.systemPrompt)
+            .put("generation_config", JSONObject().put("speech_config", JSONArray()
+                .put(JSONObject().put("voice", config.voice))))
+    }
+
+    private fun handleInteraction(msg: JSONObject) {
+        val transcript = msg.optString("transcript_id")
+        when (msg.optString("event_type")) {
+            "interaction.created", "interaction.connected" -> {
+                msg.optString("interaction_id").takeIf { it.isNotBlank() }?.let {
+                    listener.onSessionResumptionUpdate(this, it)
+                }
+                synchronized(lock) {
+                    if (state != State.CONNECTING) return
+                    state = State.READY
+                    main.post(keepAlive)
+                }
+                listener.onReady(this)
+            }
+            "output.audio.append" -> {
+                val audio = Base64.decode(msg.getString("data"), Base64.DEFAULT)
+                listener.onAudio(this, audio)
+            }
+            "output.transcript.start" -> transcriptSources[transcript] = msg.optString("source", "model")
+            "output.transcript.delta" -> if (msg.optString("transcription_type") != "interim") {
+                val text = msg.optString("text")
+                if (text.isNotEmpty()) {
+                    if (transcriptSources[transcript] == "user") listener.onInputTranscript(this, text)
+                    else listener.onOutputTranscript(this, text)
+                }
+            }
+            "output.transcript.stop" -> transcriptSources.remove(transcript)
+            "interaction.status_update" -> if (msg.optString("status") == "idle") listener.onTurnComplete(this)
+            "error" -> {
+                val error = msg.optJSONObject("error")
+                val ws = socket
+                val code = when (error?.optString("code")) {
+                    "INVALID_ARGUMENT" -> 400
+                    "PERMISSION_DENIED" -> 403
+                    else -> error?.optInt("code")
+                }
+                markClosed(error?.optString("message") ?: "Interactions API 错误", null, code)
+                ws?.close(1000, null)
+            }
+            // requires_reconnection precedes a clean server close. The manager then
+            // reattaches to the saved interaction_id without racing the old transport.
+        }
+    }
+
     private fun setupMessage(): JSONObject {
         val generation = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
@@ -194,7 +282,7 @@ class CallLiveClient(
             .put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
 
         val setup = JSONObject()
-            .put("model", "models/$MODEL_ID")
+            .put("model", "models/${config.model}")
             .put("generationConfig", generation)
             .put(
                 "systemInstruction",
@@ -224,7 +312,6 @@ class CallLiveClient(
     }
 
     companion object {
-        const val MODEL_ID = "gemini-4-live"
         private const val MAX_VIDEO_QUEUE_BYTES = 256L * 1024L
         private const val ENDPOINT =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"

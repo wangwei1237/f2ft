@@ -18,7 +18,7 @@ class PcmPlayer {
     private var framesWritten = 0L
 
     /** Starts a new playback stream, cancelling any previous one. */
-    fun begin(): Int {
+    fun begin(lowLatency: Boolean = false): Int {
         val gen = generation.incrementAndGet()
         executor.execute {
             if (gen != generation.get()) return@execute
@@ -38,7 +38,7 @@ class PcmPlayer {
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .build()
                 )
-                .setBufferSizeInBytes(maxOf(minBuf, SAMPLE_RATE)) // >= 0.5 s
+                .setBufferSizeInBytes(if (lowLatency) minBuf else maxOf(minBuf, SAMPLE_RATE))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
                 .also { it.play() }

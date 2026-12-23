@@ -418,7 +418,7 @@ fun CallScreen(
                 }
 
                 val statusText = when {
-                    ui.connectionState == CallConnectionState.CONNECTING -> "正在连接 Gemini 4 Live…"
+                    ui.connectionState == CallConnectionState.CONNECTING -> "正在连接 ${ui.callModel}…"
                     ui.connectionState == CallConnectionState.RECONNECTING -> {
                         val suffix = if (ui.bufferedAudioChunks > 0) "，已暂存语音" else ""
                         "正在自动重连（${ui.reconnectAttempt}/${ui.maxReconnectAttempts}）$suffix…"
@@ -615,7 +615,7 @@ fun CallScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("模型：gemini-4-live", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink)
+                        Text("模型：${ui.callModel}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink)
                         Text(
                             if (ui.proactiveVideoActive) {
                                 "Proactive Video：已开启（实时视觉主动感知）"

@@ -224,6 +224,7 @@ class MainActivity : ComponentActivity() {
             apiKey = vm.settings.apiKey,
             defaultVoice = vm.settings.voice,
             transcribeModelId = vm.settings.transcribeModel,
+            callModel = vm.settings.callModel,
             micAllowed = micAllowed,
         )
     }

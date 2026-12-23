@@ -53,6 +53,7 @@ fun SettingsScreen(
     var apiKey by remember(initial) { mutableStateOf(initial.apiKey) }
     var showKey by remember { mutableStateOf(false) }
     var model by remember(initial) { mutableStateOf(initial.model) }
+    var callModel by remember(initial) { mutableStateOf(initial.callModel) }
     var transcribeModel by remember(initial) { mutableStateOf(initial.transcribeModel) }
     var voice by remember(initial) { mutableStateOf(initial.voice) }
     var silence by remember(initial) { mutableStateOf(initial.silenceMs.toString()) }
@@ -67,6 +68,7 @@ fun SettingsScreen(
     fun current() = initial.copy(
         apiKey = apiKey.trim(),
         model = model.trim(),
+        callModel = callModel,
         transcribeModel = transcribeModel.trim(),
         voice = voice.trim(),
         silenceMs = silence.toIntOrNull()?.coerceIn(300, 3000) ?: AppSettings.DEFAULT_SILENCE_MS,
@@ -120,7 +122,7 @@ fun SettingsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Gemini API Key", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.Ink)
                 Text(
-                    "面对面翻译与 AI 实时通话（固定使用 gemini-4-live）共用此密钥。",
+                    "面对面翻译与 AI 实时通话共用此密钥。",
                     color = Palette.Muted,
                     fontSize = 13.sp,
                 )
@@ -146,11 +148,27 @@ fun SettingsScreen(
             }
         }
 
+        SectionCard {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("AI 通话模型", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.Ink)
+                Text("保存后从下次拨号生效，不影响翻译或实时字幕。", color = Palette.Muted, fontSize = 12.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppSettings.CALL_MODELS.forEach { id ->
+                        FilterChip(
+                            selected = callModel == id,
+                            onClick = { callModel = id; savedBanner = false },
+                            label = { Text(id) },
+                        )
+                    }
+                }
+            }
+        }
+
         // Card 2: Face-to-Face Translation Models
         SectionCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("面对面翻译模型", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.Ink)
-                Text("负责识别说话内容、翻译并朗读译文（AI 通话固定使用 gemini-4-live，不受此处影响）。", color = Palette.Muted, fontSize = 12.sp)
+                Text("负责识别说话内容、翻译并朗读译文，不影响 AI 通话。", color = Palette.Muted, fontSize = 12.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppSettings.PRESET_MODELS.forEach { id ->
                         FilterChip(
